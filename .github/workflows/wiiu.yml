@@ -1,0 +1,120 @@
+name: Wii U
+
+on:
+  push:
+    branches: ['wiiu', 'wiiu-*']
+  workflow_dispatch:
+
+env:
+  DEVKITPRO: /opt/devkitpro
+  DEVKITPPC: /opt/devkitpro/devkitPPC
+  # CafeGLSL comes prebuilt from the gx2gl SDK; gx2gl is built from its
+  # branch so its fixes arrive right away.
+  GX2GL_SDK_URL: https://github.com/vbarros22/gx2gl/releases/download/sdk-v0.3.0-gs/gx2gl-sdk.tar.gz
+  GX2GL_REPOSITORY: vbarros22/gx2gl
+  GX2GL_REF: learnopengl
+  CAFEGLSL_REPOSITORY: vbarros22/CafeGLSL
+  CAFEGLSL_REF: geometry-shaders
+
+jobs:
+  wiiu:
+    name: Wii U (.wuhb)
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitppc:latest
+    steps:
+      - name: Install tools
+        shell: bash
+        run: |
+          rm -f /etc/apt/sources.list.d/devkitpro.list
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl cmake ninja-build git
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.GX2GL_REPOSITORY }}
+          ref: ${{ env.GX2GL_REF }}
+          path: deps/gx2gl
+
+      # Only for CafeGLSLCompiler.h; the library comes from the SDK.
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.CAFEGLSL_REPOSITORY }}
+          ref: ${{ env.CAFEGLSL_REF }}
+          path: deps/cafeglsl
+          sparse-checkout: cafecompiler
+
+      - name: Build gx2gl
+        shell: bash
+        run: |
+          set -o pipefail
+          curl -fsSL "$GX2GL_SDK_URL" -o gx2gl-sdk.tar.gz
+          tar xzf gx2gl-sdk.tar.gz
+          mkdir -p deps/cafeglsl/build-cafe/cafecompiler
+          cp gx2gl-sdk/lib/libcafeglsl.a deps/cafeglsl/build-cafe/cafecompiler/
+          {
+            cmake -S deps/gx2gl -B build-gx2gl -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/WiiU.cmake" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DGX2GL_CAFEGLSL_ROOT="$PWD/deps/cafeglsl" &&
+            cmake --build build-gx2gl --target gl33_gx2_core
+          } 2>&1 | tee ci-build.log
+          rm -rf gx2gl-sdk/include && cp -r deps/gx2gl/include gx2gl-sdk/include
+          cp "$(find build-gx2gl -name libgl33_gx2_core.a | head -1)" gx2gl-sdk/lib/
+          echo "gx2gl $(git -C deps/gx2gl rev-parse --short HEAD)"
+
+      - name: Build the examples
+        shell: bash
+        run: |
+          set -o pipefail
+          {
+            cmake -S wiiu -B build -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/WiiU.cmake" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DGX2GL_SDK="$PWD/gx2gl-sdk" &&
+            cmake --build build -- -k 0
+          } 2>&1 | tee -a ci-build.log
+
+      - name: Package for the SD card
+        shell: bash
+        run: |
+          set -o pipefail
+          apps=artifacts/sd/wiiu/apps
+          root=$apps/learnopengl
+          mkdir -p "$root/resources/textures"
+          cp build/*.wuhb "$apps/"
+          # Each example's shaders, in its folder (its working directory).
+          for d in $(sed -n '/^set(LGL_EXAMPLES/,/^)/p' wiiu/CMakeLists.txt | grep '/'); do
+            name=$(basename "$d")
+            mkdir -p "$root/$name"
+            find "src/$d" -maxdepth 1 -type f ! -name '*.cpp' -exec cp {} "$root/$name/" \;
+          done
+          # The textures they load.
+          for f in $(grep -oh 'FileSystem::getPath("resources/[^"]*")' src/*/*/*.cpp |
+                     sed 's/.*("\(.*\)")/\1/' | sort -u); do
+            [ -f "$f" ] && mkdir -p "$root/$(dirname "$f")" && cp "$f" "$root/$f"
+          done
+          cp -r resources/textures/skybox "$root/resources/textures/" 2>/dev/null || true
+          cp wiiu/README.md artifacts/
+          du -sh artifacts/sd
+          ls "$apps"
+
+      - name: Report failure as annotations
+        if: failure()
+        shell: bash
+        run: |
+          f=ci-build.log
+          [ -f "$f" ] || exit 0
+          cut -c1-400 "$f" > ci-short.log || true
+          { grep -n -B2 -A10 -E "error|FAILED|undefined reference|multiple definition" ci-short.log | head -150
+            echo "----- tail -----"; tail -30 ci-short.log; } > ci-excerpt.txt || true
+          msg=$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' ci-excerpt.txt | awk 'BEGIN{ORS="%0A"} {print}')
+          echo "::error title=$f::$msg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: learnopengl-wiiu
+          path: artifacts/
+          if-no-files-found: error
