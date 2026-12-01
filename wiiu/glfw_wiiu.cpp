@@ -16,6 +16,7 @@
 #include <coreinit/time.h>
 #include <gx2/display.h>
 #include <gx2gl/present.h>
+#include <gx2gl/stats.h>
 #include <gx2gl/proc.h>
 #include <vpad/input.h>
 #include <whb/log.h>
@@ -119,10 +120,55 @@ int glfwWindowShouldClose(GLFWwindow *window)
 
 void glfwSetWindowShouldClose(GLFWwindow *, int) {}
 
+/* What a frame cost, for the test reports: every 5 seconds, and each slow
+ * frame (at most 20 of those). */
+static void log_frame_stats(void)
+{
+    static OSTime last_frame = 0, last_report = 0;
+    static int slow_reported = 0;
+    OSTime now = OSGetSystemTime();
+    uint32_t frame_us = last_frame ? (uint32_t)OSTicksToMicroseconds(now - last_frame) : 0;
+    bool report = last_report == 0 || OSTicksToMilliseconds(now - last_report) >= 5000;
+    bool slow = frame_us > 40000 && g_frames > 2 && slow_reported < 20;
+
+    last_frame = now;
+    if (!report && !slow) return;
+    if (report) last_report = now;
+    if (slow) ++slow_reported;
+
+    GX2GL_FrameStats st;
+    GX2GL_GetFrameStats(&st);
+    printf("%s frame %u: %u ms | draws %u/%u ms, clears %u, uploads %u, "
+           "gpu waits %u/%u ms (longest %u ms at line %d, %ux%u fmt 0x%x), "
+           "slowest call %u ms: %s\n",
+           slow ? "SLOW" : "stats", g_frames, frame_us / 1000, st.draws,
+           st.draw_us / 1000, st.clears, st.texture_uploads, st.gpu_waits,
+           st.gpu_wait_us / 1000, st.slowest_wait_us / 1000, st.slowest_wait_line,
+           st.wait_log_count ? st.wait_log[0].width : 0,
+           st.wait_log_count ? st.wait_log[0].height : 0,
+           st.wait_log_count ? st.wait_log[0].format : 0,
+           st.slowest_us / 1000, st.slowest_call ? st.slowest_call : "-");
+}
+
+/* gx2gl's own glGetError (the examples call it through glad's pointer). */
+extern "C" unsigned int glGetError(void);
+
+/* GL errors, with the gx2gl function that raised them (the first 20). */
+static void log_gl_errors(void)
+{
+    static int reported = 0;
+    for (unsigned error; reported < 20 && (error = glGetError()) != 0; ++reported) {
+        const char *site = GX2GL_GetLastErrorSite();
+        printf("GL error 0x%04x in frame %u (%s)\n", error, g_frames, site ? site : "?");
+    }
+}
+
 void glfwSwapBuffers(GLFWwindow *)
 {
+    log_gl_errors();
     GX2GL_Present();
     if (++g_frames == 1) printf("first frame shown\n");
+    log_frame_stats();
 }
 
 void glfwPollEvents(void)
