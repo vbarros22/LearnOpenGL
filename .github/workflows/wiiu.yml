@@ -97,7 +97,7 @@ jobs:
           # The files they load; a model (.obj) brings its whole folder
           # (materials and textures).
           for d in $(sed -n '/^set(LGL_EXAMPLES/,/^)/p' wiiu/CMakeLists.txt | grep -v '#' | grep '/'); do
-            grep -oh 'FileSystem::getPath("resources/[^"]*")' src/$d/*.cpp
+            grep -oh 'FileSystem::getPath("resources/[^"]*")' src/$d/*.cpp || true
           done | sed 's/.*("\(.*\)")/\1/' | sort -u | while read -r f; do
             [ -f "$f" ] || continue
             case "$f" in
