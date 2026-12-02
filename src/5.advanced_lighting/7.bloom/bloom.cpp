@@ -323,6 +323,20 @@ int main()
                 row_max(hdrFBO, GL_COLOR_ATTACHMENT1, "bright parts (attachment 1)");
                 row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "blur buffer 0");
                 row_max(pingpongFBO[1], GL_COLOR_ATTACHMENT0, "blur buffer 1");
+                // Can blur buffer 0 be cleared and read back at all?
+                glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[0]);
+                glClearColor(0.5f, 0.25f, 0.125f, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT);
+                glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+                row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "blur buffer 0 after a 0.5 clear");
+                // One blur pass from the scene texture into blur buffer 0.
+                glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[0]);
+                shaderBlur.use();
+                shaderBlur.setInt("horizontal", 1);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, colorBuffers[0]);
+                renderQuad();
+                row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "blur buffer 0 after blurring the scene");
                 glBindFramebuffer(GL_FRAMEBUFFER, hdrFBO);
                 glReadBuffer(GL_COLOR_ATTACHMENT0);
             }
