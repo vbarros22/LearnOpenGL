@@ -46,7 +46,32 @@ set(LGL_EXAMPLES
     5.advanced_lighting/7.bloom
     6.pbr/1.1.lighting
     6.pbr/2.2.1.ibl_specular
+    # Second round: models (OBJ, see include/learnopengl/model.h), three
+    # float render targets, SSAO, parallax, PBR textures, FreeType text.
+    3.model_loading/1.model_loading
+    4.advanced_opengl/3.2.blending_sort
+    4.advanced_opengl/10.3.asteroids_instanced
+    5.advanced_lighting/2.gamma_correction
+    5.advanced_lighting/5.3.parallax_occlusion_mapping
+    5.advanced_lighting/8.1.deferred_shading
+    5.advanced_lighting/8.2.deferred_shading_volumes
+    5.advanced_lighting/9.ssao
+    6.pbr/1.2.lighting_textured
+    6.pbr/2.2.2.ibl_specular_textured
+    7.in_practice/2.text_rendering
 )
+
+# FreeType (devkitPro's ppc-freetype) for the text rendering example.
+set(LGL_PKG_CONFIG $ENV{DEVKITPRO}/portlibs/ppc/bin/powerpc-eabi-pkg-config)
+execute_process(COMMAND ${LGL_PKG_CONFIG} --cflags freetype2
+                OUTPUT_VARIABLE LGL_FREETYPE_CFLAGS OUTPUT_STRIP_TRAILING_WHITESPACE
+                RESULT_VARIABLE LGL_FREETYPE_CFLAGS_RESULT)
+execute_process(COMMAND ${LGL_PKG_CONFIG} --libs --static freetype2
+                OUTPUT_VARIABLE LGL_FREETYPE_LIBS OUTPUT_STRIP_TRAILING_WHITESPACE
+                RESULT_VARIABLE LGL_FREETYPE_LIBS_RESULT)
+separate_arguments(LGL_FREETYPE_CFLAGS)
+separate_arguments(LGL_FREETYPE_LIBS)
+message(STATUS "FreeType: ${LGL_FREETYPE_CFLAGS} | ${LGL_FREETYPE_LIBS}")
 
 foreach(example ${LGL_EXAMPLES})
     get_filename_component(name ${example} NAME)
@@ -71,6 +96,11 @@ foreach(example ${LGL_EXAMPLES})
         ${GX2GL_SDK}/lib/libgl33_gx2_core.a
         ${GX2GL_SDK}/lib/libcafeglsl.a
         stdc++ m)
+
+    if(name STREQUAL "2.text_rendering")
+        target_compile_options(${target} PRIVATE ${LGL_FREETYPE_CFLAGS})
+        target_link_libraries(${target} PRIVATE ${LGL_FREETYPE_LIBS})
+    endif()
 
     wut_create_rpx(${target})
     wut_create_wuhb(${target}

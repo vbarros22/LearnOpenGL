@@ -29,6 +29,9 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl cmake ninja-build git
+          # FreeType, for the text rendering example.
+          dkp-pacman -Sy --noconfirm --needed ppc-freetype ppc-pkg-config || \
+            dkp-pacman -Sy --noconfirm --needed ppc-freetype
 
       - uses: actions/checkout@v4
 
@@ -86,15 +89,21 @@ jobs:
           mkdir -p "$root/resources/textures"
           cp build/*.wuhb "$apps/"
           # Each example's shaders, in its folder (its working directory).
-          for d in $(sed -n '/^set(LGL_EXAMPLES/,/^)/p' wiiu/CMakeLists.txt | grep '/'); do
+          for d in $(sed -n '/^set(LGL_EXAMPLES/,/^)/p' wiiu/CMakeLists.txt | grep -v '#' | grep '/'); do
             name=$(basename "$d")
             mkdir -p "$root/$name"
             find "src/$d" -maxdepth 1 -type f ! -name '*.cpp' -exec cp {} "$root/$name/" \;
           done
-          # The textures they load.
-          for f in $(grep -oh 'FileSystem::getPath("resources/[^"]*")' src/*/*/*.cpp |
-                     sed 's/.*("\(.*\)")/\1/' | sort -u); do
-            [ -f "$f" ] && mkdir -p "$root/$(dirname "$f")" && cp "$f" "$root/$f"
+          # The files they load; a model (.obj) brings its whole folder
+          # (materials and textures).
+          for d in $(sed -n '/^set(LGL_EXAMPLES/,/^)/p' wiiu/CMakeLists.txt | grep -v '#' | grep '/'); do
+            grep -oh 'FileSystem::getPath("resources/[^"]*")' src/$d/*.cpp
+          done | sed 's/.*("\(.*\)")/\1/' | sort -u | while read -r f; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              *.obj) mkdir -p "$root/$(dirname "$f")" && cp -r "$(dirname "$f")"/. "$root/$(dirname "$f")/" ;;
+              *) mkdir -p "$root/$(dirname "$f")" && cp "$f" "$root/$f" ;;
+            esac
           done
           cp -r resources/textures/skybox "$root/resources/textures/" 2>/dev/null || true
           cp wiiu/README.md artifacts/
