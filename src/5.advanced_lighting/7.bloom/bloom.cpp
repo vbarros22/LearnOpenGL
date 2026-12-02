@@ -354,11 +354,22 @@ int main()
                 glBindTexture(GL_TEXTURE_2D, colorBuffers[1]);
                 renderQuad();
                 row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "blur buffer 0 after blurring the bright parts");
-                {
-                    GLint unit = -1;
-                    glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
-                    printf("bloom debug: active texture unit before the blur loop next frame is checked below\n");
-                }
+                // The real loop's first two passes, read back after each.
+                glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[1]);
+                glClearColor(0.5f, 0.25f, 0.125f, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT);
+                glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+                row_max(pingpongFBO[1], GL_COLOR_ATTACHMENT0, "blur buffer 1 after a 0.5 clear");
+                glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[1]);
+                shaderBlur.setInt("horizontal", true);
+                glBindTexture(GL_TEXTURE_2D, colorBuffers[1]);
+                renderQuad();
+                row_max(pingpongFBO[1], GL_COLOR_ATTACHMENT0, "pass 1: bright parts into blur buffer 1");
+                glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[0]);
+                shaderBlur.setInt("horizontal", false);
+                glBindTexture(GL_TEXTURE_2D, pingpongColorbuffers[1]);
+                renderQuad();
+                row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "pass 2: blur buffer 1 into blur buffer 0");
                 glBindFramebuffer(GL_FRAMEBUFFER, hdrFBO);
                 glReadBuffer(GL_COLOR_ATTACHMENT0);
             }
