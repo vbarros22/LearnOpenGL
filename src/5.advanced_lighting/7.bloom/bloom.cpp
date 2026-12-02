@@ -293,18 +293,31 @@ int main()
             // bloom buffers? Brightest value along three rows, frames 30 and 31.
             static int frame = 0;
             if (++frame == 30 || frame == 31) {
+                {
+                    GLfloat w[5] = {-1, -1, -1, -1, -1};
+                    char name[16];
+                    for (int k = 0; k < 5; ++k) {
+                        snprintf(name, sizeof(name), "weight[%d]", k);
+                        GLint loc = glGetUniformLocation(shaderBlur.ID, name);
+                        if (loc >= 0) glGetUniformfv(shaderBlur.ID, loc, &w[k]);
+                    }
+                    printf("bloom debug: blur weights %.3f %.3f %.3f %.3f %.3f\n",
+                           w[0], w[1], w[2], w[3], w[4]);
+                }
                 auto row_max = [](unsigned fbo, unsigned attachment, const char *what) {
                     std::vector<float> px(SCR_WIDTH * 4);
                     float best = 0.0f;
+                    unsigned nans = 0;
                     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
                     glReadBuffer(attachment);
                     for (unsigned y = SCR_HEIGHT / 4; y < SCR_HEIGHT; y += SCR_HEIGHT / 4) {
                         glReadPixels(0, y, SCR_WIDTH, 1, GL_RGBA, GL_FLOAT, px.data());
                         for (unsigned i = 0; i < SCR_WIDTH * 4; ++i)
                             if (i % 4 != 3 && px[i] > best) best = px[i];
+                            else if (px[i] != px[i]) ++nans;
                     }
-                    printf("bloom debug: %s brightest %.3f (GL error 0x%x)\n", what, best,
-                           glGetError());
+                    printf("bloom debug: %s brightest %.3f, NaN %u (GL error 0x%x)\n", what, best,
+                           nans, glGetError());
                 };
                 row_max(hdrFBO, GL_COLOR_ATTACHMENT0, "scene (attachment 0)");
                 row_max(hdrFBO, GL_COLOR_ATTACHMENT1, "bright parts (attachment 1)");
