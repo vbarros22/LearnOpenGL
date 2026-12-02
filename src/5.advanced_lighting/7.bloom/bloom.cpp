@@ -12,8 +12,6 @@
 #include <learnopengl/model.h>
 
 #include <iostream>
-#include <vector>
-#include <cstdio>
 
 void framebuffer_size_callback(GLFWwindow* window, int width, int height);
 void mouse_callback(GLFWwindow* window, double xpos, double ypos);
@@ -274,17 +272,6 @@ int main()
 
         // 2. blur bright fragments with two-pass Gaussian Blur 
         // --------------------------------------------------
-#ifdef __WIIU__
-        {
-            static int logged = 0;
-            if (logged < 2) {
-                GLint unit = -1;
-                glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
-                printf("bloom debug: active texture unit before the blur: %d\n", unit - GL_TEXTURE0);
-                ++logged;
-            }
-        }
-#endif
         bool horizontal = true, first_iteration = true;
         unsigned int amount = 10;
         shaderBlur.use();
@@ -298,115 +285,6 @@ int main()
             if (first_iteration)
                 first_iteration = false;
         }
-#ifdef __WIIU__
-        {
-            // TEMPORARY Wii U diagnostic: is anything bright reaching the
-            // bloom buffers? Brightest value along three rows, frames 30 and 31.
-            static int frame = 0;
-            if (++frame == 30) {
-                {
-                    GLfloat w[5] = {-1, -1, -1, -1, -1};
-                    char name[16];
-                    for (int k = 0; k < 5; ++k) {
-                        snprintf(name, sizeof(name), "weight[%d]", k);
-                        GLint loc = glGetUniformLocation(shaderBlur.ID, name);
-                        if (loc >= 0) glGetUniformfv(shaderBlur.ID, loc, &w[k]);
-                    }
-                    printf("bloom debug: blur weights %.3f %.3f %.3f %.3f %.3f\n",
-                           w[0], w[1], w[2], w[3], w[4]);
-                }
-                auto row_max = [](unsigned fbo, unsigned attachment, const char *what) {
-                    std::vector<float> px(SCR_WIDTH * 4);
-                    float best = 0.0f;
-                    unsigned nans = 0;
-                    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-                    glReadBuffer(attachment);
-                    for (unsigned y = SCR_HEIGHT / 4; y < SCR_HEIGHT; y += SCR_HEIGHT / 4) {
-                        glReadPixels(0, y, SCR_WIDTH, 1, GL_RGBA, GL_FLOAT, px.data());
-                        for (unsigned i = 0; i < SCR_WIDTH * 4; ++i)
-                            if (i % 4 != 3 && px[i] > best) best = px[i];
-                            else if (px[i] != px[i]) ++nans;
-                    }
-                    printf("bloom debug: %s brightest %.3f, NaN %u (GL error 0x%x)\n", what, best,
-                           nans, glGetError());
-                };
-                row_max(hdrFBO, GL_COLOR_ATTACHMENT0, "scene (attachment 0)");
-                row_max(hdrFBO, GL_COLOR_ATTACHMENT1, "bright parts (attachment 1)");
-                row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "blur buffer 0");
-                row_max(pingpongFBO[1], GL_COLOR_ATTACHMENT0, "blur buffer 1");
-                // Can blur buffer 0 be cleared and read back at all?
-                glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[0]);
-                glClearColor(0.5f, 0.25f, 0.125f, 1.0f);
-                glClear(GL_COLOR_BUFFER_BIT);
-                glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-                row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "blur buffer 0 after a 0.5 clear");
-                // One blur pass from the scene texture into blur buffer 0.
-                glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[0]);
-                shaderBlur.use();
-                shaderBlur.setInt("horizontal", 1);
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_2D, colorBuffers[0]);
-                renderQuad();
-                row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "blur buffer 0 after blurring the scene");
-                // The same pass from the bright parts texture, on texture unit 0.
-                glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[0]);
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_2D, colorBuffers[1]);
-                renderQuad();
-                row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "blur buffer 0 after blurring the bright parts");
-                // The real loop's first two passes, read back after each.
-                glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[1]);
-                glClearColor(0.5f, 0.25f, 0.125f, 1.0f);
-                glClear(GL_COLOR_BUFFER_BIT);
-                glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-                row_max(pingpongFBO[1], GL_COLOR_ATTACHMENT0, "blur buffer 1 after a 0.5 clear");
-                glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[1]);
-                shaderBlur.setInt("horizontal", true);
-                glBindTexture(GL_TEXTURE_2D, colorBuffers[1]);
-                renderQuad();
-                row_max(pingpongFBO[1], GL_COLOR_ATTACHMENT0, "pass 1: bright parts into blur buffer 1");
-                glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[0]);
-                shaderBlur.setInt("horizontal", false);
-                glBindTexture(GL_TEXTURE_2D, pingpongColorbuffers[1]);
-                renderQuad();
-                row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "pass 2: blur buffer 1 into blur buffer 0");
-                // The real loop exactly, read back after every pass.
-                {
-                    bool h = true, first = true;
-                    shaderBlur.use();
-                    for (unsigned int k = 0; k < 10; k++) {
-                        glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[h]);
-                        shaderBlur.setInt("horizontal", h);
-                        glBindTexture(GL_TEXTURE_2D, first ? colorBuffers[1] : pingpongColorbuffers[!h]);
-                        renderQuad();
-                        char what[64];
-                        snprintf(what, sizeof(what), "loop pass %u into blur buffer %d", k + 1, (int)h);
-                        row_max(pingpongFBO[h], GL_COLOR_ATTACHMENT0, what);
-                        h = !h;
-                        first = false;
-                    }
-                }
-                // The real loop again with no readback in between, then read both.
-                {
-                    bool h = true, first = true;
-                    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-                    shaderBlur.use();
-                    for (unsigned int k = 0; k < 10; k++) {
-                        glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[h]);
-                        shaderBlur.setInt("horizontal", h);
-                        glBindTexture(GL_TEXTURE_2D, first ? colorBuffers[1] : pingpongColorbuffers[!h]);
-                        renderQuad();
-                        h = !h;
-                        first = false;
-                    }
-                    row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "uninterrupted loop: blur buffer 0");
-                    row_max(pingpongFBO[1], GL_COLOR_ATTACHMENT0, "uninterrupted loop: blur buffer 1");
-                }
-                glBindFramebuffer(GL_FRAMEBUFFER, hdrFBO);
-                glReadBuffer(GL_COLOR_ATTACHMENT0);
-            }
-        }
-#endif
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
         // 3. now render floating point color buffer to 2D quad and tonemap HDR colors to default framebuffer's (clamped) color range
