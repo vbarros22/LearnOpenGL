@@ -303,7 +303,7 @@ int main()
             // TEMPORARY Wii U diagnostic: is anything bright reaching the
             // bloom buffers? Brightest value along three rows, frames 30 and 31.
             static int frame = 0;
-            if (++frame == 30 || frame == 31) {
+            if (++frame == 30) {
                 {
                     GLfloat w[5] = {-1, -1, -1, -1, -1};
                     char name[16];
@@ -370,6 +370,38 @@ int main()
                 glBindTexture(GL_TEXTURE_2D, pingpongColorbuffers[1]);
                 renderQuad();
                 row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "pass 2: blur buffer 1 into blur buffer 0");
+                // The real loop exactly, read back after every pass.
+                {
+                    bool h = true, first = true;
+                    shaderBlur.use();
+                    for (unsigned int k = 0; k < 10; k++) {
+                        glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[h]);
+                        shaderBlur.setInt("horizontal", h);
+                        glBindTexture(GL_TEXTURE_2D, first ? colorBuffers[1] : pingpongColorbuffers[!h]);
+                        renderQuad();
+                        char what[64];
+                        snprintf(what, sizeof(what), "loop pass %u into blur buffer %d", k + 1, (int)h);
+                        row_max(pingpongFBO[h], GL_COLOR_ATTACHMENT0, what);
+                        h = !h;
+                        first = false;
+                    }
+                }
+                // The real loop again with no readback in between, then read both.
+                {
+                    bool h = true, first = true;
+                    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                    shaderBlur.use();
+                    for (unsigned int k = 0; k < 10; k++) {
+                        glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[h]);
+                        shaderBlur.setInt("horizontal", h);
+                        glBindTexture(GL_TEXTURE_2D, first ? colorBuffers[1] : pingpongColorbuffers[!h]);
+                        renderQuad();
+                        h = !h;
+                        first = false;
+                    }
+                    row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "uninterrupted loop: blur buffer 0");
+                    row_max(pingpongFBO[1], GL_COLOR_ATTACHMENT0, "uninterrupted loop: blur buffer 1");
+                }
                 glBindFramebuffer(GL_FRAMEBUFFER, hdrFBO);
                 glReadBuffer(GL_COLOR_ATTACHMENT0);
             }
