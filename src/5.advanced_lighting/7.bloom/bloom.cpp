@@ -12,6 +12,8 @@
 #include <learnopengl/model.h>
 
 #include <iostream>
+#include <vector>
+#include <cstdio>
 
 void framebuffer_size_callback(GLFWwindow* window, int width, int height);
 void mouse_callback(GLFWwindow* window, double xpos, double ypos);
@@ -285,6 +287,34 @@ int main()
             if (first_iteration)
                 first_iteration = false;
         }
+#ifdef __WIIU__
+        {
+            // TEMPORARY Wii U diagnostic: is anything bright reaching the
+            // bloom buffers? Brightest value along three rows, frames 30 and 31.
+            static int frame = 0;
+            if (++frame == 30 || frame == 31) {
+                auto row_max = [](unsigned fbo, unsigned attachment, const char *what) {
+                    std::vector<float> px(SCR_WIDTH * 4);
+                    float best = 0.0f;
+                    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+                    glReadBuffer(attachment);
+                    for (unsigned y = SCR_HEIGHT / 4; y < SCR_HEIGHT; y += SCR_HEIGHT / 4) {
+                        glReadPixels(0, y, SCR_WIDTH, 1, GL_RGBA, GL_FLOAT, px.data());
+                        for (unsigned i = 0; i < SCR_WIDTH * 4; ++i)
+                            if (i % 4 != 3 && px[i] > best) best = px[i];
+                    }
+                    printf("bloom debug: %s brightest %.3f (GL error 0x%x)\n", what, best,
+                           glGetError());
+                };
+                row_max(hdrFBO, GL_COLOR_ATTACHMENT0, "scene (attachment 0)");
+                row_max(hdrFBO, GL_COLOR_ATTACHMENT1, "bright parts (attachment 1)");
+                row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "blur buffer 0");
+                row_max(pingpongFBO[1], GL_COLOR_ATTACHMENT0, "blur buffer 1");
+                glBindFramebuffer(GL_FRAMEBUFFER, hdrFBO);
+                glReadBuffer(GL_COLOR_ATTACHMENT0);
+            }
+        }
+#endif
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
         // 3. now render floating point color buffer to 2D quad and tonemap HDR colors to default framebuffer's (clamped) color range
