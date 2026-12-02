@@ -274,6 +274,17 @@ int main()
 
         // 2. blur bright fragments with two-pass Gaussian Blur 
         // --------------------------------------------------
+#ifdef __WIIU__
+        {
+            static int logged = 0;
+            if (logged < 2) {
+                GLint unit = -1;
+                glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+                printf("bloom debug: active texture unit before the blur: %d\n", unit - GL_TEXTURE0);
+                ++logged;
+            }
+        }
+#endif
         bool horizontal = true, first_iteration = true;
         unsigned int amount = 10;
         shaderBlur.use();
@@ -337,6 +348,17 @@ int main()
                 glBindTexture(GL_TEXTURE_2D, colorBuffers[0]);
                 renderQuad();
                 row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "blur buffer 0 after blurring the scene");
+                // The same pass from the bright parts texture, on texture unit 0.
+                glBindFramebuffer(GL_FRAMEBUFFER, pingpongFBO[0]);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, colorBuffers[1]);
+                renderQuad();
+                row_max(pingpongFBO[0], GL_COLOR_ATTACHMENT0, "blur buffer 0 after blurring the bright parts");
+                {
+                    GLint unit = -1;
+                    glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+                    printf("bloom debug: active texture unit before the blur loop next frame is checked below\n");
+                }
                 glBindFramebuffer(GL_FRAMEBUFFER, hdrFBO);
                 glReadBuffer(GL_COLOR_ATTACHMENT0);
             }
