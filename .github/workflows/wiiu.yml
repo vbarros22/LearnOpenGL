@@ -30,8 +30,11 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl cmake ninja-build git
           # FreeType, for the text rendering example.
+          # pkg.devkitpro.org sometimes refuses GitHub's runners: then
+          # the examples build without the text rendering one.
           dkp-pacman -Sy --noconfirm --needed ppc-freetype ppc-pkg-config || \
-            dkp-pacman -Sy --noconfirm --needed ppc-freetype
+            dkp-pacman -Sy --noconfirm --needed ppc-freetype || \
+            echo "::warning::FreeType could not be installed; skipping 2.text_rendering"
 
       - uses: actions/checkout@v4
 

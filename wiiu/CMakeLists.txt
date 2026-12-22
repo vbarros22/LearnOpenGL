@@ -72,6 +72,10 @@ execute_process(COMMAND ${LGL_PKG_CONFIG} --libs --static freetype2
 separate_arguments(LGL_FREETYPE_CFLAGS)
 separate_arguments(LGL_FREETYPE_LIBS)
 message(STATUS "FreeType: ${LGL_FREETYPE_CFLAGS} | ${LGL_FREETYPE_LIBS}")
+if(NOT LGL_FREETYPE_LIBS_RESULT EQUAL 0)
+    message(WARNING "FreeType not found: building without 2.text_rendering")
+    list(REMOVE_ITEM LGL_EXAMPLES 7.in_practice/2.text_rendering)
+endif()
 
 foreach(example ${LGL_EXAMPLES})
     get_filename_component(name ${example} NAME)
