@@ -24,3 +24,5 @@ Copy the contents of `sd` to the root of the SD card (needs Aroma):
 | A | space (the examples' on/off toggles) |
 | Y / X | Q / E |
 | HOME | quit |
+| MINUS | show the example's next 2D texture full screen (texture viewer) |
+| PLUS | back to the example's picture |

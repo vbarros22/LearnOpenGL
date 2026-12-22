@@ -8,6 +8,7 @@
  */
 
 #include <GLFW/glfw3.h>
+#include <gl/gl.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -150,9 +151,6 @@ static void log_frame_stats(void)
            st.slowest_us / 1000, st.slowest_call ? st.slowest_call : "-");
 }
 
-/* gx2gl's own glGetError (the examples call it through glad's pointer). */
-extern "C" unsigned int glGetError(void);
-
 /* GL errors, with the gx2gl function that raised them (the first 20). */
 static void log_gl_errors(void)
 {
@@ -163,9 +161,157 @@ static void log_gl_errors(void)
     }
 }
 
+/*
+ * Texture viewer, for finding which pass of an example goes wrong: MINUS
+ * shows the example's next 2D texture over the whole screen instead of
+ * its picture (G-buffers, shadow maps, SSAO...), PLUS goes back to the
+ * picture. The log says which texture is shown. Values are shown as they
+ * are, so positions and HDR colours above 1 come out white.
+ */
+static GLuint g_view_texture;
+static uint32_t g_pressed;
+
+static GLuint viewer_program(void)
+{
+    static GLuint program;
+    static const char *vs =
+        "#version 330 core\n"
+        "layout(location = 0) in vec2 p;\n"
+        "out vec2 uv;\n"
+        "void main() { uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }\n";
+    static const char *fs =
+        "#version 330 core\n"
+        "uniform sampler2D t;\n"
+        "in vec2 uv;\n"
+        "out vec4 c;\n"
+        "void main() { c = vec4(abs(textureLod(t, uv, 0.0).rgb), 1.0); }\n";
+    if (program) return program;
+    GLuint v = glCreateShader(GL_VERTEX_SHADER), f = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(v, 1, &vs, NULL);
+    glShaderSource(f, 1, &fs, NULL);
+    glCompileShader(v);
+    glCompileShader(f);
+    program = glCreateProgram();
+    glAttachShader(program, v);
+    glAttachShader(program, f);
+    glLinkProgram(program);
+    GLint ok = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &ok);
+    if (!ok) printf("viewer: the viewer's shaders didn't link\n");
+    return program;
+}
+
+/* The next texture after `from` that binds as a 2D texture with a size. */
+static GLuint next_2d_texture(GLuint from)
+{
+    GLint old_unit, old_texture;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &old_unit);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &old_texture);
+    GLuint found = 0;
+    for (GLuint name = from + 1; name < from + 512 && !found; ++name) {
+        if (!glIsTexture(name)) continue;
+        glBindTexture(GL_TEXTURE_2D, name);
+        if (glGetError() != 0) continue;
+        GLint w = 0, h = 0, format = 0;
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &format);
+        if (w > 0 && h > 0) {
+            found = name;
+            printf("viewer: texture %u, %dx%d, format 0x%04x\n", name, w, h, format);
+        }
+    }
+    glBindTexture(GL_TEXTURE_2D, (GLuint)old_texture);
+    glActiveTexture((GLenum)old_unit);
+    while (glGetError() != 0) {}
+    return found;
+}
+
+static void draw_viewed_texture(void)
+{
+    static GLuint vao, vbo;
+    GLint program, vertex_array, array_buffer, unit, texture, draw_fb, read_fb;
+    GLint viewport[4];
+    GLboolean color_mask[4], depth_mask;
+    GLboolean depth = glIsEnabled(GL_DEPTH_TEST), blend = glIsEnabled(GL_BLEND),
+              cull = glIsEnabled(GL_CULL_FACE), scissor = glIsEnabled(GL_SCISSOR_TEST),
+              stencil = glIsEnabled(GL_STENCIL_TEST), srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vertex_array);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &array_buffer);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fb);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fb);
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    glGetBooleanv(GL_COLOR_WRITEMASK, color_mask);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+
+    if (!vao) {
+        static const GLfloat triangle[] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
+        glGenVertexArrays(1, &vao);
+        glGenBuffers(1, &vbo);
+        glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(triangle), triangle, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, (void *)0);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, (GLsizei)lglScreenWidth(), (GLsizei)lglScreenHeight());
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_FRAMEBUFFER_SRGB);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    GLuint viewer = viewer_program();
+    glUseProgram(viewer);
+    glUniform1i(glGetUniformLocation(viewer, "t"), 0);
+    glBindTexture(GL_TEXTURE_2D, g_view_texture);
+    glBindVertexArray(vao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    glBindVertexArray((GLuint)vertex_array);
+    glBindBuffer(GL_ARRAY_BUFFER, (GLuint)array_buffer);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)texture);
+    glActiveTexture((GLenum)unit);
+    glUseProgram((GLuint)program);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)draw_fb);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)read_fb);
+    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    glColorMask(color_mask[0], color_mask[1], color_mask[2], color_mask[3]);
+    glDepthMask(depth_mask);
+    if (depth) glEnable(GL_DEPTH_TEST);
+    if (blend) glEnable(GL_BLEND);
+    if (cull) glEnable(GL_CULL_FACE);
+    if (scissor) glEnable(GL_SCISSOR_TEST);
+    if (stencil) glEnable(GL_STENCIL_TEST);
+    if (srgb) glEnable(GL_FRAMEBUFFER_SRGB);
+}
+
+static void update_viewer(void)
+{
+    if (g_pressed & VPAD_BUTTON_MINUS) {
+        GLuint next = next_2d_texture(g_view_texture);
+        if (!next) next = next_2d_texture(0);
+        g_view_texture = next;
+    }
+    if ((g_pressed & VPAD_BUTTON_PLUS) && g_view_texture) {
+        g_view_texture = 0;
+        printf("viewer: off\n");
+    }
+    g_pressed = 0;
+    if (g_view_texture) draw_viewed_texture();
+}
+
 void glfwSwapBuffers(GLFWwindow *)
 {
     log_gl_errors();
+    update_viewer();
     GX2GL_Present();
     if (++g_frames == 1) printf("first frame shown\n");
     log_frame_stats();
@@ -181,6 +327,7 @@ void glfwPollEvents(void)
     }
 
     g_hold = status.hold;
+    g_pressed |= status.trigger;
     g_lx = status.leftStick.x;
     g_ly = status.leftStick.y;
 
