@@ -1,10 +1,12 @@
 # LearnOpenGL on the Wii U
 
 [LearnOpenGL](https://learnopengl.com)'s examples (by Joey de Vries, CC BY-NC 4.0)
-built for the Wii U on [gx2gl](https://github.com/ExpansionPak/gx2gl), as a
+built for the Wii U on [gx2gl](https://github.com/vbarros22/gx2gl) (a fork of [ExpansionPak/gx2gl](https://github.com/ExpansionPak/gx2gl)), as a
 test suite for it: each example uses a few OpenGL 3.3 features, and
 learnopengl.com shows what it should look like. The examples' code is
 unchanged; `wiiu/include/GLFW/glfw3.h` stands in for GLFW.
+
+Results on a console: [gx2gl's compatibility page](https://github.com/vbarros22/gx2gl/blob/main/docs/compatibility.md).
 
 ## Installing
 
